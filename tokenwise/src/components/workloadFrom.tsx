@@ -2,9 +2,10 @@ import {
   calculateMonthlyCost,
   compareModels,
   calculateOptimization,
+  compareWithQuality,
+  calculateRoutingScenario,
 } from "../assets/utils/costEngine";
 import { useEffect, useState } from "react";
-
 
 
 type Workload = {
@@ -102,6 +103,9 @@ const [multipleResults, setMultipleResults] = useState<
 const [optimizationResults, setOptimizationResults] = useState<
   ReturnType<typeof calculateOptimization>[]
 >([]);
+const [routingResults, setRoutingResults] = useState<
+  ReturnType<typeof calculateRoutingScenario>[]
+>([]);
 useEffect(() => {
   try {
     localStorage.setItem(
@@ -118,6 +122,7 @@ useEffect(() => {
     field: keyof Workload,
     value: string
   ) => {
+    setRoutingResults([]);
     setOptimizationResults([]);
     setMultipleResults([]);
     setMessage("");
@@ -140,6 +145,7 @@ useEffect(() => {
   };
 
   const addWorkload = () => {
+    setRoutingResults([]);
     setOptimizationResults([]);
     setMultipleResults([]);
     setComparisonResult(null);
@@ -152,6 +158,7 @@ useEffect(() => {
 
 
   const removeWorkload = (id: string) => {
+    setRoutingResults([]);
     setOptimizationResults([]);
     setMultipleResults([]);
     setComparisonResult(null);
@@ -194,6 +201,7 @@ const validate = () => {
 
 const showComparison = () => {
   try {
+    setRoutingResults([]);
     setMessage("");
     setComparisonResult(null);
     setMultipleResults([]);
@@ -224,12 +232,14 @@ const showComparison = () => {
         );
       }
 
-      const result = compareModels(
-        requests,
-        inputTokens,
-        outputTokens,
-        w.model
-      );
+      const result = compareWithQuality(
+  requests,
+  inputTokens,
+  outputTokens,
+  w.model,
+  w.task,
+  w.quality
+);
 
       if (
         !Number.isFinite(result.currentCost) ||
@@ -247,6 +257,18 @@ const showComparison = () => {
 
 
     setMultipleResults(results);
+    const routing = workloads.map((w) =>
+  calculateRoutingScenario(
+    Number(w.requests),
+    Number(w.inputTokens),
+    Number(w.outputTokens),
+    w.model,
+    w.task,
+    w.quality
+  )
+);
+
+setRoutingResults(routing);
 
     if (results.length === 1) {
       setComparisonResult(results[0]);
@@ -255,6 +277,7 @@ const showComparison = () => {
     setMessage("Cost comparison completed successfully!");
 
   } catch (error) {
+    setRoutingResults([]);
     setMultipleResults([]);
     setComparisonResult(null);
 
@@ -711,6 +734,69 @@ const runOptimization = () => {
           <p className="font-bold text-purple-400">
             Annual Savings:
             ${result.annualSavings.toFixed(2)}
+          </p>
+
+        </div>
+      </div>
+    ))}
+  </div>
+)}
+
+{routingResults.length > 0 && (
+  <div className="mt-10 space-y-5">
+
+    <h2 className="text-2xl font-bold text-white">
+      Smart Routing Analysis
+    </h2>
+
+    <p className="text-sm text-gray-400">
+      Illustrative scenario using an assumed
+      30% share of easy requests.
+      Routing savings are separate from other
+      optimization estimates.
+    </p>
+
+    {routingResults.map((result, index) => (
+      <div
+        key={workloads[index].id}
+        className="rounded-2xl border border-white/10 bg-[#111a2e] p-6"
+      >
+        <h3 className="mb-4 text-xl font-bold">
+          Workload {index + 1}
+        </h3>
+
+        <div className="space-y-3 text-gray-300">
+
+          <p>
+            Current Model: {result.currentModel}
+          </p>
+
+          <p>
+            Cheaper Candidate: {result.cheaperModel}
+          </p>
+
+          <p>
+            Traffic Routed: {result.routedPercent}%
+          </p>
+
+          <p>
+            Current Cost:
+            ${result.currentCost.toFixed(2)}
+          </p>
+
+          <p className="text-green-400">
+            Routing Scenario Cost:
+            ${result.routedCost.toFixed(2)}
+          </p>
+
+          <p className="font-bold text-blue-400">
+            Monthly Routing Savings:
+            ${result.routingSavings.toFixed(2)}
+          </p>
+
+          <p className="font-bold text-purple-400">
+            Annual Routing Savings:
+            ${result.annualRoutingSavings.toFixed(2)}
           </p>
 
         </div>

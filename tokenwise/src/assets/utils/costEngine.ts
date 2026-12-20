@@ -227,3 +227,165 @@ export function calculateOptimization(
     annualSavings: (currentCost - optimizedCost) * 12,
   };
 }
+
+export function compareWithQuality(
+  requests: number,
+  inputTokens: number,
+  outputTokens: number,
+  currentModel: string,
+  task: string,
+  quality: string
+) {
+  const workload = {
+    requests,
+    inputTokens,
+    outputTokens,
+  };
+
+  const currentCost = calculateMonthlyCost(
+    workload,
+    currentModel
+  );
+
+  const groups: Record<string, string[]> = {
+    "GPT-4.1": ["GPT-4.1", "GPT-4.1 mini"],
+    "GPT-4.1 mini": ["GPT-4.1", "GPT-4.1 mini"],
+
+    "Claude Opus 4.6": [
+      "Claude Opus 4.6",
+      "Claude Sonnet 4.6",
+      "Claude Haiku 4.5",
+    ],
+
+    "Claude Sonnet 4.6": [
+      "Claude Opus 4.6",
+      "Claude Sonnet 4.6",
+      "Claude Haiku 4.5",
+    ],
+
+    "Claude Haiku 4.5": [
+      "Claude Opus 4.6",
+      "Claude Sonnet 4.6",
+      "Claude Haiku 4.5",
+    ],
+  };
+
+  const availableModels = groups[currentModel];
+
+  if (!availableModels) {
+    throw new Error(
+      `Quality comparison unavailable for ${currentModel}`
+    );
+  }
+
+  let alternativeModel = currentModel;
+
+  if (quality !== "frontier") {
+    const candidates = availableModels
+      .filter((model) => MODEL_PRICES[model])
+      .map((model) => ({
+        model,
+        cost: calculateMonthlyCost(workload, model),
+      }))
+      .sort((a, b) => a.cost - b.cost);
+
+    // Be conservative for complex tasks.
+    if (
+      quality === "cheapest" ||
+      (quality === "good-enough" &&
+        task !== "agentic" &&
+        task !== "code")
+    ) {
+      const cheapest = candidates[0];
+
+      if (cheapest.cost < currentCost) {
+        alternativeModel = cheapest.model;
+      }
+    }
+  }
+
+  const alternativeCost = calculateMonthlyCost(
+    workload,
+    alternativeModel
+  );
+
+  const monthlySavings = Math.max(
+    0,
+    currentCost - alternativeCost
+  );
+
+  return {
+    currentModel,
+    alternativeModel,
+    currentCost,
+    alternativeCost,
+    monthlySavings,
+    annualSavings: monthlySavings * 12,
+  };
+}
+
+export function calculateRoutingScenario(
+  requests: number,
+  inputTokens: number,
+  outputTokens: number,
+  currentModel: string,
+  task: string,
+  quality: string
+) {
+  const workload = {
+    requests,
+    inputTokens,
+    outputTokens,
+  };
+
+  const currentCost = calculateMonthlyCost(
+    workload,
+    currentModel
+  );
+
+  // Assumption: 30% requests are easy.
+  const assumedEasyShare = 0.30;
+
+  const eligibleTasks = [
+    "chat",
+    "classification",
+    "summarization",
+    "rag",
+  ];
+
+  const eligible =
+    quality !== "frontier" &&
+    eligibleTasks.includes(task);
+
+  const comparison = compareWithQuality(
+    requests,
+    inputTokens,
+    outputTokens,
+    currentModel,
+    task,
+    "cheapest"
+  );
+
+  const cheaperModel = comparison.alternativeModel;
+
+  const effectiveShare =
+    eligible && cheaperModel !== currentModel
+      ? assumedEasyShare
+      : 0;
+
+  const routingSavings =
+    Math.max(
+      0,
+      currentCost - comparison.alternativeCost
+    ) * effectiveShare;
+
+  return {
+    currentModel,
+    cheaperModel,
+    routedPercent: effectiveShare * 100,
+    currentCost,
+    routingSavings,
+    routedCost: currentCost - routingSavings,
+    annualRoutingSavings: routingSavings * 12,
+  };
+}
