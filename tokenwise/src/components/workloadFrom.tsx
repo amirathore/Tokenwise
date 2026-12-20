@@ -89,6 +89,96 @@ function loadWorkloads(): Workload[] {
 
 
 export default function WorkloadForm() {
+    function parseLocalWorkload(text: string): Workload | null {
+  const description = text.trim();
+
+  // Identify a supported model
+  const allModels = Object.entries(models)
+    .flatMap(([provider, names]) =>
+      names.map((model) => ({ provider, model }))
+    )
+    .sort((a, b) => b.model.length - a.model.length);
+
+  const selected = allModels.find(({ model }) =>
+    description.toLowerCase().includes(model.toLowerCase())
+  );
+
+  if (!selected) return null;
+
+  // Extract numbers from the description
+  const readNumber = (patterns: RegExp[]): number => {
+    for (const pattern of patterns) {
+      const match = description.match(pattern);
+
+      if (match) {
+        return Number(match[1].replace(/,/g, ""));
+      }
+    }
+
+    return 0;
+  };
+
+  const requests = readNumber([
+    /([\d,]+)\s+(?:customer\s+support\s+)?(?:chats?|requests?|calls?)\s+(?:every|per|a)\s+month/i,
+    /(?:monthly\s+requests?|requests?\s+per\s+month)\s*[:=]?\s*([\d,]+)/i,
+  ]);
+
+  const inputTokens = readNumber([
+    /([\d,]+)\s+input\s+tokens?/i,
+    /input\s+tokens?\s*[:=]?\s*([\d,]+)/i,
+  ]);
+
+  const outputTokens = readNumber([
+    /([\d,]+)\s+output\s+tokens?/i,
+    /output\s+tokens?\s*[:=]?\s*([\d,]+)/i,
+  ]);
+
+  // Don't populate the form with invalid usage.
+  if (
+    [requests, inputTokens, outputTokens].some(
+      (value) => !Number.isSafeInteger(value) || value <= 0
+    )
+  ) {
+    return null;
+  }
+
+  // Identify quality preference
+  let quality = "good-enough";
+
+  if (/frontier|highest quality|best quality/i.test(description)) {
+    quality = "frontier";
+  } else if (/cheapest|lowest cost/i.test(description)) {
+    quality = "cheapest";
+  }
+
+  // Identify task type
+  let task = "chat";
+
+  if (/summariz/i.test(description)) {
+    task = "summarization";
+  } else if (/classif|extract/i.test(description)) {
+    task = "classification";
+  } else if (/code|coding/i.test(description)) {
+    task = "code";
+  } else if (/retrieval|rag/i.test(description)) {
+    task = "rag";
+  } else if (/agentic|multi.step/i.test(description)) {
+    task = "agentic";
+  }
+
+  return {
+    id: crypto.randomUUID(),
+    provider: selected.provider,
+    model: selected.model,
+    requests: String(requests),
+    inputTokens: String(inputTokens),
+    outputTokens: String(outputTokens),
+    task,
+    quality,
+    cachePercent: "0",
+    batchPercent: "0",
+  };
+}
   const [workloads, setWorkloads] = useState<Workload[]>(
     loadWorkloads
   );
@@ -364,7 +454,22 @@ const parseWithAI = async () => {
       }),
     });
 
-    const data: unknown = await response.json();
+if (!response.ok) {
+  throw new Error(
+    `API request failed. HTTP status: ${response.status}`
+  );
+}
+
+const contentType =
+  response.headers.get("content-type") || "";
+
+if (!contentType.includes("application/json")) {
+  throw new Error(
+    "API returned non-JSON data. Check backend endpoint."
+  );
+}
+
+const data: unknown = await response.json();
 
     if (
       !response.ok ||
@@ -469,13 +574,35 @@ const parseWithAI = async () => {
       "AI extracted your workload. Review all fields before calculating. Zero values may mean missing information."
     );
 
-  } catch {
+} catch (error) {
+  console.error("AI Extraction Error:", error);
+
+  // Try the free local parser when AI is unavailable.
+  const localResult = parseLocalWorkload(aiDescription);
+
+  if (localResult) {
+    setWorkloads([localResult]);
+
+    setComparisonResult(null);
+    setMultipleResults([]);
+    setOptimizationResults([]);
+    setRoutingResults([]);
+
     setMessage(
-      "AI extraction unavailable. You can still fill the form manually."
+      "Local parser filled your workload. " +
+      "This is a rule-based fallback, not AI extraction. " +
+      "Please review every field before calculating."
     );
-  } finally {
-    setAiLoading(false);
+  } else {
+    setMessage(
+      "AI unavailable. Local parser could not understand " +
+      "the description. Please enter a supported model, " +
+      "monthly requests, input tokens and output tokens."
+    );
   }
+} finally {
+  setAiLoading(false);
+}
 };
 
 
