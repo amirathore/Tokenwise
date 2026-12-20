@@ -102,16 +102,16 @@ const [multipleResults, setMultipleResults] = useState<
 const [optimizationResults, setOptimizationResults] = useState<
   ReturnType<typeof calculateOptimization>[]
 >([]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        "tokenwise-workloads",
-        JSON.stringify(workloads)
-      );
-    } catch {
-      setMessage("Could not save your form in this browser.");
-    }
-  }, [workloads]);
+useEffect(() => {
+  try {
+    localStorage.setItem(
+      "tokenwise-workloads",
+      JSON.stringify(workloads)
+    );
+  } catch (error) {
+    console.error("Failed to save workloads:", error);
+  }
+}, [workloads]);
 
   const updateWorkload = (
     id: string,

@@ -194,13 +194,9 @@ export function calculateOptimization(
   const currentCost = calculateMonthlyCost(workload, model);
 
   const monthlyInputTokens = requests * inputTokens;
-  const monthlyOutputTokens = requests * outputTokens;
 
   const inputCost =
     (monthlyInputTokens / 1_000_000) * price.input;
-
-  const outputCost =
-    (monthlyOutputTokens / 1_000_000) * price.output;
 
   // Estimated cache-read savings
   const cachedShare = cachePercent / 100;
