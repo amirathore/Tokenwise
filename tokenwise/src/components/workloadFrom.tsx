@@ -1,0 +1,724 @@
+import {
+  calculateMonthlyCost,
+  compareModels,
+  calculateOptimization,
+} from "../assets/utils/costEngine";
+import { useEffect, useState } from "react";
+
+
+
+type Workload = {
+  id: string;
+  provider: string;
+  model: string;
+  requests: string;
+  inputTokens: string;
+  outputTokens: string;
+  task: string;
+  quality: string;
+  cachePercent: string;
+  batchPercent: string;
+};
+
+const models: Record<string, string[]> = {
+  
+  OpenAI: ["GPT-4.1", "GPT-4.1 mini", "GPT-4.1 nano"],
+Anthropic: [
+  "Claude Opus 4.6",
+  "Claude Sonnet 4.6",
+  "Claude Haiku 4.5",
+],  Google: ["Gemini Pro", "Gemini Flash", "Gemini Flash-Lite"],
+  Mistral: ["Mistral Large", "Mistral Small", "Ministral"],
+  DeepSeek: ["DeepSeek Chat", "DeepSeek Reasoner"],
+  "Hosted Open-Weight": ["Llama (hosted)"],
+};
+
+const createWorkload = (): Workload => ({
+  id: crypto.randomUUID(),
+  provider: "OpenAI",
+  model: "GPT-4.1",
+  requests: "",
+  inputTokens: "",
+  outputTokens: "",
+  task: "chat",
+  quality: "good-enough",
+  cachePercent: "0",
+  batchPercent: "0",
+});
+
+const inputClass =
+  "w-full rounded-xl border border-white/10 bg-[#080d1c] p-3 text-white outline-none focus:border-blue-500";
+
+const labelClass = "mb-2 block text-sm text-gray-300";
+
+
+
+function loadWorkloads(): Workload[] {
+    try {
+    const saved = localStorage.getItem("tokenwise-workloads");
+
+    if (!saved) return [createWorkload()];
+
+    const parsed: unknown = JSON.parse(saved);
+
+    if (
+      Array.isArray(parsed) &&
+      parsed.length > 0 &&
+      parsed.every(
+        (item) =>
+          item !== null &&
+          typeof item === "object" &&
+          typeof item.id === "string" &&
+          Object.keys(createWorkload()).every(
+            (key) => typeof item[key] === "string"
+          )
+      )
+    ) 
+    {
+      return parsed as Workload[];
+    }
+  } catch {
+    // Invalid saved data uses a fresh form.
+  }
+
+  
+
+  return [createWorkload()];
+}
+
+
+export default function WorkloadForm() {
+  const [workloads, setWorkloads] = useState<Workload[]>(
+    loadWorkloads
+  );
+
+  const [message, setMessage] = useState("");
+const [comparisonResult, setComparisonResult] = useState<
+  ReturnType<typeof compareModels> | null
+>(null);
+const [multipleResults, setMultipleResults] = useState<
+  ReturnType<typeof compareModels>[]
+>([]);
+const [optimizationResults, setOptimizationResults] = useState<
+  ReturnType<typeof calculateOptimization>[]
+>([]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "tokenwise-workloads",
+        JSON.stringify(workloads)
+      );
+    } catch {
+      setMessage("Could not save your form in this browser.");
+    }
+  }, [workloads]);
+
+  const updateWorkload = (
+    id: string,
+    field: keyof Workload,
+    value: string
+  ) => {
+    setOptimizationResults([]);
+    setMultipleResults([]);
+    setMessage("");
+    setComparisonResult(null);
+    setWorkloads((previous) =>
+      previous.map((workload) => {
+        if (workload.id !== id) return workload;
+
+        if (field === "provider") {
+          return {
+            ...workload,
+            provider: value,
+            model: models[value][0],
+          };
+        }
+
+        return { ...workload, [field]: value };
+      })
+    );
+  };
+
+  const addWorkload = () => {
+    setOptimizationResults([]);
+    setMultipleResults([]);
+    setComparisonResult(null);
+    setWorkloads((previous) => [
+      ...previous,
+      createWorkload(),
+    ]);
+    setMessage("");
+  };
+
+
+  const removeWorkload = (id: string) => {
+    setOptimizationResults([]);
+    setMultipleResults([]);
+    setComparisonResult(null);
+    setWorkloads((previous) =>
+      previous.length > 1
+        ? previous.filter((workload) => workload.id !== id)
+        : previous
+    );
+    setMessage("");
+  };
+
+const validate = () => {
+  console.log("Calculate button clicked!");
+
+  try {
+    const costs = workloads.map((w) =>
+      calculateMonthlyCost(
+        {
+          requests: Number(w.requests),
+          inputTokens: Number(w.inputTokens),
+          outputTokens: Number(w.outputTokens),
+        },
+        w.model
+      )
+    );
+
+    const total = costs.reduce((sum, cost) => sum + cost, 0);
+
+    setMessage(`Estimated Monthly Cost: $${total.toFixed(2)}`);
+  } catch (error) {
+    console.error("Calculation error:", error);
+
+    setMessage(
+      error instanceof Error
+        ? error.message
+        : "Calculation failed"
+    );
+  }
+};
+
+const showComparison = () => {
+  try {
+    setMessage("");
+    setComparisonResult(null);
+    setMultipleResults([]);
+
+    const results = workloads.map((w, index) => {
+      const requests = Number(w.requests);
+      const inputTokens = Number(w.inputTokens);
+      const outputTokens = Number(w.outputTokens);
+
+      const values = [
+        w.requests,
+        w.inputTokens,
+        w.outputTokens,
+      ];
+
+      if (
+        values.some((value) => value.trim() === "") ||
+        [requests, inputTokens, outputTokens].some(
+          (value) =>
+            !Number.isFinite(value) || value < 0
+        ) ||
+        !Number.isInteger(requests) ||
+        !Number.isInteger(inputTokens) ||
+        !Number.isInteger(outputTokens)
+      ) {
+        throw new Error(
+          `Please enter valid non-negative whole numbers for Workload ${index + 1}.`
+        );
+      }
+
+      const result = compareModels(
+        requests,
+        inputTokens,
+        outputTokens,
+        w.model
+      );
+
+      if (
+        !Number.isFinite(result.currentCost) ||
+        !Number.isFinite(result.alternativeCost) ||
+        !Number.isFinite(result.monthlySavings) ||
+        !Number.isFinite(result.annualSavings)
+      ) {
+        throw new Error(
+          `Invalid calculation for Workload ${index + 1}.`
+        );
+      }
+
+      return result;
+    });
+
+
+    setMultipleResults(results);
+
+    if (results.length === 1) {
+      setComparisonResult(results[0]);
+    }
+
+    setMessage("Cost comparison completed successfully!");
+
+  } catch (error) {
+    setMultipleResults([]);
+    setComparisonResult(null);
+
+    setMessage(
+      error instanceof Error
+        ? error.message
+        : "Comparison failed."
+    );
+  }
+};
+
+const totals = multipleResults.reduce(
+  (acc, result) => ({
+    currentCost:
+      acc.currentCost + result.currentCost,
+
+    optimizedCost:
+      acc.optimizedCost + result.alternativeCost,
+
+    monthlySavings:
+      acc.monthlySavings + result.monthlySavings,
+
+    annualSavings:
+      acc.annualSavings + result.annualSavings,
+  }),
+  {
+    currentCost: 0,
+    optimizedCost: 0,
+    monthlySavings: 0,
+    annualSavings: 0,
+  }
+);
+
+const runOptimization = () => {
+  try {
+    const results = workloads.map((w) =>
+      calculateOptimization(
+        {
+          requests: Number(w.requests),
+          inputTokens: Number(w.inputTokens),
+          outputTokens: Number(w.outputTokens),
+          cachePercent: Number(w.cachePercent),
+          batchPercent: Number(w.batchPercent),
+        },
+        w.model
+      )
+    );
+
+    setOptimizationResults(results);
+    setMessage("Optimization completed successfully!");
+  } catch (error) {
+    setOptimizationResults([]);
+
+    setMessage(
+      error instanceof Error
+        ? error.message
+        : "Optimization failed."
+    );
+  }
+};
+
+  return (
+    <section className="space-y-6">   
+      <div className="text-center">
+        <h2 className="text-3xl font-bold">
+          AI Workload Calculator
+        </h2>
+        <p className="mt-3 text-gray-400">
+          Add your AI workloads to discover
+          potential savings.
+        </p>
+      </div>
+
+      {workloads.map((workload, index) => (
+        <div
+          key={workload.id}
+          className="rounded-2xl border border-white/10 bg-[#111a2e] p-6"
+        >
+          <div className="mb-6 flex items-center justify-between">
+            <h3 className="text-xl font-semibold">
+              Workload {index + 1}
+            </h3>
+
+            {workloads.length > 1 && (
+              <button
+                type="button"
+                onClick={() => removeWorkload(workload.id)}
+                className="text-sm text-red-400 hover:text-red-300"
+              >
+                Remove
+              </button>
+            )}
+          </div>
+
+          <div className="grid gap-5 md:grid-cols-2">
+
+            <div>
+              <label className={labelClass}>AI Provider</label>
+              <select
+                aria-label={`Workload ${index + 1} provider`}
+                className={inputClass}
+                value={workload.provider}
+                onChange={(e) =>
+                  updateWorkload(workload.id, "provider", e.target.value)
+                }
+              >
+                {Object.keys(models).map((provider) => (
+                  <option key={provider} value={provider}>
+                    {provider}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className={labelClass}>AI Model</label>
+              <select
+                aria-label={`Workload ${index + 1} model`}
+                className={inputClass}
+                value={workload.model}
+                onChange={(e) =>
+                  updateWorkload(workload.id, "model", e.target.value)
+                }
+              >
+                {models[workload.provider].map((model) => (
+                  <option key={model} value={model}>
+                    {model}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {(
+              [
+                ["requests", "Monthly Requests"],
+                ["inputTokens", "Average Input Tokens"],
+                ["outputTokens", "Average Output Tokens"],
+                ["cachePercent", "Repeated Input Prefix (%)"],
+                ["batchPercent", "Batch-Eligible Requests (%)"],
+              ] as const
+            ).map(([field, label]) => (
+              <div key={field}>
+                <label className={labelClass}>{label}</label>
+                <input
+                  aria-label={`Workload ${index + 1} ${label}`}
+                  type="number"
+                  min={0}
+                  max={
+                    field === "cachePercent" ||
+                    field === "batchPercent"
+                      ? 100
+                      : undefined
+                  }
+                  step="any"
+                  className={inputClass}
+                  value={workload[field]}
+                  onChange={(e) =>
+                    updateWorkload(workload.id, field, e.target.value)
+                  }
+                />
+              </div>
+            ))}
+
+            <div>
+              <label className={labelClass}>Task Type</label>
+              <select
+                aria-label={`Workload ${index + 1} task`}
+                className={inputClass}
+                value={workload.task}
+                onChange={(e) =>
+                  updateWorkload(workload.id, "task", e.target.value)
+                }
+              >
+                <option value="chat">Chat</option>
+                <option value="classification">
+                  Classification / Extraction
+                </option>
+                <option value="summarization">Summarization</option>
+                <option value="code">Code Generation</option>
+                <option value="rag">RAG / Q&A</option>
+                <option value="agentic">Agentic / Multi-step</option>
+              </select>
+            </div>
+
+            <div>
+              <label className={labelClass}>
+                Quality Requirement
+              </label>
+              <select
+                aria-label={`Workload ${index + 1} quality`}
+                className={inputClass}
+                value={workload.quality}
+                onChange={(e) =>
+                  updateWorkload(workload.id, "quality", e.target.value)
+                }
+              >
+                <option value="frontier">
+                  Must Stay Frontier
+                </option>
+                <option value="good-enough">
+                  Good Enough Is Fine
+                </option>
+                <option value="cheapest">
+                  Cheapest That Works
+                </option>
+              </select>
+            </div>
+
+          </div>
+        </div>
+      ))}
+
+      <button
+        type="button"
+        onClick={addWorkload}
+        className="w-full rounded-xl border border-dashed border-blue-500/50 p-4 font-semibold text-blue-400 hover:bg-blue-500/10"
+      >
+        + Add Another Workload
+      </button>
+
+<button
+  type="button"
+  onClick={validate}
+  className="w-full cursor-pointer rounded-xl bg-gradient-to-r from-blue-600 to-purple-600 p-4 font-semibold text-white"
+>
+  Calculate Monthly Cost →
+</button>
+
+<button
+  type="button"
+  onClick={showComparison}
+  className="w-full cursor-pointer rounded-xl
+  bg-purple-600 p-4 font-semibold text-white
+  transition hover:bg-purple-500"
+>
+  Compare AI Models →
+</button>
+<button
+  type="button"
+  onClick={runOptimization}
+  className="w-full rounded-xl bg-green-600 p-4 font-semibold text-white hover:bg-green-500"
+>
+  Calculate Caching & Batch Savings →
+</button>
+{message && (
+  <p role="status" className="mt-4 text-center text-blue-300">
+    {message}
+  </p>
+)}
+  {comparisonResult && (
+  <div className="mt-8 grid gap-4 md:grid-cols-2">
+
+    <div className="rounded-xl bg-[#111a2e] p-6">
+      <h3 className="text-gray-400">
+        Current Monthly Cost
+      </h3>
+      <p className="mt-2 text-3xl font-bold text-white">
+        ${comparisonResult.currentCost.toFixed(2)}
+      </p>
+    </div>
+
+    <div className="rounded-xl bg-[#111a2e] p-6">
+      <h3 className="text-gray-400">
+        Optimized Monthly Cost
+      </h3>
+      <p className="mt-2 text-sm text-blue-400">
+  Recommended Model:
+  <span className="ml-2 font-semibold text-white">
+    {comparisonResult.alternativeModel}
+  </span>
+</p>
+
+      <p className="mt-2 text-3xl font-bold text-green-400">
+        ${comparisonResult.alternativeCost.toFixed(2)}
+      </p>
+    </div>
+
+    <div className="rounded-xl bg-[#111a2e] p-6">
+      <h3 className="text-gray-400">
+        Monthly Savings
+      </h3>
+      <p className="mt-2 text-3xl font-bold text-blue-400">
+        ${comparisonResult.monthlySavings.toFixed(2)}
+      </p>
+    </div>
+
+    <div className="rounded-xl bg-[#111a2e] p-6">
+      <h3 className="text-gray-400">
+        Annual Savings
+      </h3>
+      <p className="mt-2 text-3xl font-bold text-purple-400">
+        ${comparisonResult.annualSavings.toFixed(2)}
+      </p>
+    </div>
+
+  </div>
+)}
+
+ {multipleResults.length > 1 && (
+  <div className="mt-10 space-y-8">
+
+    <h2 className="text-center text-3xl font-bold text-white">
+      Your AI Cost Optimization Report
+    </h2>
+
+    <div className="grid gap-5 md:grid-cols-2">
+
+      <div className="rounded-2xl bg-[#111a2e] p-6">
+        <h3 className="text-gray-400">
+          Current Monthly Cost
+        </h3>
+
+        <p className="mt-3 text-3xl font-bold text-white">
+          ${totals.currentCost.toFixed(2)}
+        </p>
+      </div>
+
+      <div className="rounded-2xl bg-[#111a2e] p-6">
+        <h3 className="text-gray-400">
+          Optimized Monthly Cost
+        </h3>
+
+        <p className="mt-3 text-3xl font-bold text-green-400">
+          ${totals.optimizedCost.toFixed(2)}
+        </p>
+      </div>
+
+      <div className="rounded-2xl bg-[#111a2e] p-6">
+        <h3 className="text-gray-400">
+          Monthly Savings
+        </h3>
+
+        <p className="mt-3 text-3xl font-bold text-blue-400">
+          ${totals.monthlySavings.toFixed(2)}
+        </p>
+      </div>
+
+      <div className="rounded-2xl bg-[#111a2e] p-6">
+        <h3 className="text-gray-400">
+          Annual Savings
+        </h3>
+
+        <p className="mt-3 text-3xl font-bold text-purple-400">
+          ${totals.annualSavings.toFixed(2)}
+        </p>
+      </div>
+
+    </div>
+
+    <h3 className="text-2xl font-bold text-white">
+      Workload Breakdown
+    </h3>
+
+    {multipleResults.map((result, index) => (
+
+      <div
+        key={workloads[index].id}
+        className="rounded-2xl border border-white/10 bg-[#111a2e] p-6"
+      >
+
+        <h4 className="mb-4 text-xl font-semibold">
+          Workload {index + 1}
+        </h4>
+
+        <div className="space-y-3 text-gray-300">
+
+          <p>
+            Current Model:
+            <span className="ml-2 font-semibold text-white">
+              {workloads[index].model}
+            </span>
+          </p>
+
+          <p>
+            Recommended Model:
+            <span className="ml-2 font-semibold text-green-400">
+              {result.alternativeModel}
+            </span>
+          </p>
+
+          <p>
+            Current Cost:
+            <span className="ml-2 text-white">
+              ${result.currentCost.toFixed(2)}
+            </span>
+          </p>
+
+          <p>
+            Optimized Cost:
+            <span className="ml-2 text-green-400">
+              ${result.alternativeCost.toFixed(2)}
+            </span>
+          </p>
+
+          <p>
+            Monthly Savings:
+            <span className="ml-2 font-bold text-blue-400">
+              ${result.monthlySavings.toFixed(2)}
+            </span>
+          </p>
+
+        </div>
+
+      </div>
+
+    ))}
+
+  </div>
+)}
+
+{optimizationResults.length > 0 && (
+  <div className="mt-8 space-y-5">
+
+    <h2 className="text-2xl font-bold text-white">
+      Caching & Batch Optimization
+    </h2>
+
+    {optimizationResults.map((result, index) => (
+      <div
+        key={workloads[index].id}
+        className="rounded-2xl bg-[#111a2e] p-6"
+      >
+        <h3 className="mb-4 text-xl font-bold">
+          Workload {index + 1}
+        </h3>
+
+        <div className="space-y-3 text-gray-300">
+
+          <p>
+            Current Cost:
+            ${result.currentCost.toFixed(2)}
+          </p>
+
+          <p>
+            Caching Savings:
+            ${result.cachingSavings.toFixed(2)}
+          </p>
+
+          <p>
+            Batch Savings:
+            ${result.batchSavings.toFixed(2)}
+          </p>
+
+          <p className="text-green-400">
+            Optimized Cost:
+            ${result.optimizedCost.toFixed(2)}
+          </p>
+
+          <p className="font-bold text-blue-400">
+            Monthly Savings:
+            ${result.monthlySavings.toFixed(2)}
+          </p>
+
+          <p className="font-bold text-purple-400">
+            Annual Savings:
+            ${result.annualSavings.toFixed(2)}
+          </p>
+
+        </div>
+      </div>
+    ))}
+  </div>
+)}
+
+    </section>
+  );
+}
