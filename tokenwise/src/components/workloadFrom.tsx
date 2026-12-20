@@ -94,6 +94,8 @@ export default function WorkloadForm() {
   );
 
   const [message, setMessage] = useState("");
+  const [aiDescription, setAiDescription] = useState("");
+const [aiLoading, setAiLoading] = useState(false);
 const [comparisonResult, setComparisonResult] = useState<
   ReturnType<typeof compareModels> | null
 >(null);
@@ -338,9 +340,183 @@ const runOptimization = () => {
     );
   }
 };
+const parseWithAI = async () => {
+  if (
+    aiLoading ||
+    aiDescription.trim().length < 10 ||
+    aiDescription.length > 2000
+  ) {
+    setMessage("Please enter 10 to 2000 characters.");
+    return;
+  }
+
+  setAiLoading(true);
+  setMessage("");
+
+  try {
+    const response = await fetch("/api/parse-workload", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        description: aiDescription.trim(),
+      }),
+    });
+
+    const data: unknown = await response.json();
+
+    if (
+      !response.ok ||
+      !data ||
+      typeof data !== "object" ||
+      !("workloads" in data) ||
+      !Array.isArray(data.workloads)
+    ) {
+      throw new Error("AI extraction failed.");
+    }
+
+    const supportedModels = Object.values(models).flat();
+
+    const extracted = data.workloads;
+
+    if (
+      extracted.length < 1 ||
+      extracted.length > 5
+    ) {
+      throw new Error("Invalid number of workloads.");
+    }
+
+    const values = extracted.map((item: unknown) => {
+      if (
+        !item ||
+        typeof item !== "object"
+      ) {
+        throw new Error("Invalid AI response.");
+      }
+
+      const w = item as Record<string, unknown>;
+
+      const numericFields = [
+        "requests",
+        "inputTokens",
+        "outputTokens",
+        "cachePercent",
+        "batchPercent",
+      ];
+
+      if (
+        typeof w.provider !== "string" ||
+        typeof w.model !== "string" ||
+        !models[w.provider]?.includes(w.model) ||
+        !supportedModels.includes(w.model) ||
+        typeof w.task !== "string" ||
+        typeof w.quality !== "string" ||
+        ![
+          "chat",
+          "classification",
+          "summarization",
+          "code",
+          "rag",
+          "agentic",
+        ].includes(w.task) ||
+        ![
+          "frontier",
+          "good-enough",
+          "cheapest",
+        ].includes(w.quality) ||
+        numericFields.some(
+          (field) =>
+            typeof w[field] !== "number" ||
+            !Number.isFinite(w[field]) ||
+            (w[field] as number) < 0 ||
+            (w[field] as number) > (
+              field === "cachePercent" ||
+              field === "batchPercent"
+                ? 100
+                : Number.MAX_SAFE_INTEGER
+            )
+        ) ||
+        ["requests", "inputTokens", "outputTokens"].some(
+          (field) => !Number.isSafeInteger(w[field])
+        )
+      ) {
+        throw new Error("Invalid AI workload values.");
+      }
+
+      return {
+        id: crypto.randomUUID(),
+        provider: w.provider,
+        model: w.model,
+        requests: String(w.requests),
+        inputTokens: String(w.inputTokens),
+        outputTokens: String(w.outputTokens),
+        task: w.task,
+        quality: w.quality,
+        cachePercent: String(w.cachePercent),
+        batchPercent: String(w.batchPercent),
+      } as Workload;
+    });
+
+    setComparisonResult(null);
+    setMultipleResults([]);
+    setOptimizationResults([]);
+    setRoutingResults([]);
+
+    setWorkloads(values);
+
+    setMessage(
+      "AI extracted your workload. Review all fields before calculating. Zero values may mean missing information."
+    );
+
+  } catch {
+    setMessage(
+      "AI extraction unavailable. You can still fill the form manually."
+    );
+  } finally {
+    setAiLoading(false);
+  }
+};
+
 
   return (
     <section className="space-y-6">   
+    <div className="rounded-2xl border border-blue-500/30 bg-[#111a2e] p-6">
+
+  <h3 className="text-2xl font-bold text-white">
+    Describe Your AI Workload
+  </h3>
+
+  <p className="mt-2 text-sm text-gray-400">
+    Describe your AI usage in plain English.
+    AI will try to fill the workload form.
+    Review all values before calculating.
+  </p>
+
+  <textarea
+    aria-label="Describe your AI workload"
+    value={aiDescription}
+    onChange={(e) =>
+      setAiDescription(e.target.value)
+    }
+    maxLength={2000}
+    rows={5}
+    placeholder="I use GPT-4.1 for 10,000 chats per month..."
+    className="mt-5 w-full rounded-xl border border-white/10 bg-[#080d1c] p-4 text-white outline-none focus:border-blue-500"
+  />
+
+  <button
+    type="button"
+    onClick={parseWithAI}
+    disabled={aiLoading}
+    className="mt-4 w-full rounded-xl bg-blue-600 p-4 font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+  >
+    {aiLoading
+      ? "Analyzing Workload..."
+      : "Analyze with AI →"}
+  </button>
+
+</div>
       <div className="text-center">
         <h2 className="text-3xl font-bold">
           AI Workload Calculator
