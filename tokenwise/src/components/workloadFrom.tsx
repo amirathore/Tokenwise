@@ -186,6 +186,12 @@ export default function WorkloadForm() {
   const [message, setMessage] = useState("");
   const [aiDescription, setAiDescription] = useState("");
 const [aiLoading, setAiLoading] = useState(false);
+const [email, setEmail] = useState("");
+const [savingReport, setSavingReport] = useState(false);
+const [emailConsent, setEmailConsent] = useState(false);
+const [saveMessage, setSaveMessage] = useState("");
+const [reportLink, setReportLink] = useState("");
+
 const [comparisonResult, setComparisonResult] = useState<
   ReturnType<typeof compareModels> | null
 >(null);
@@ -603,6 +609,121 @@ const data: unknown = await response.json();
 } finally {
   setAiLoading(false);
 }
+};
+
+const saveReport = async () => {
+  if (savingReport) return;
+
+  setSaveMessage("");
+  setReportLink("");
+  if (!email.trim() || !emailConsent) {
+    setSaveMessage(
+      "Enter your email and agree to save the report."
+    );
+    return;
+  }
+
+  const prepared = workloads.map((w) => ({
+    provider: w.provider,
+    model: w.model,
+    requests: Number(w.requests),
+    inputTokens: Number(w.inputTokens),
+    outputTokens: Number(w.outputTokens),
+    task: w.task,
+    quality: w.quality,
+    cachePercent: Number(w.cachePercent),
+    batchPercent: Number(w.batchPercent),
+  }));
+
+  if (
+    workloads.length > 5 ||
+    workloads.some(
+      (w) =>
+        !w.requests.trim() ||
+        !w.inputTokens.trim() ||
+        !w.outputTokens.trim()
+    ) ||
+    prepared.some(
+      (w) =>
+        ![
+          w.requests,
+          w.inputTokens,
+          w.outputTokens,
+        ].every(
+          (value) =>
+            Number.isSafeInteger(value) && value > 0
+        ) ||
+        ![w.cachePercent, w.batchPercent].every(
+          (value) =>
+            Number.isFinite(value) &&
+            value >= 0 &&
+            value <= 100
+        )
+    )
+  ) {
+    setSaveMessage(
+      "Please enter valid values for 1 to 5 workloads."
+    );
+    return;
+  }
+
+  setSavingReport(true);
+
+  try {
+    const response = await fetch("/api/save-report", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        email: email.trim(),
+        workloads: prepared,
+      }),
+    });
+
+const responseText = await response.text();
+
+if (!responseText.trim()) {
+  throw new Error(
+    `Server returned an empty response. HTTP ${response.status}`
+  );
+}
+
+let data: {
+  success?: boolean;
+  error?: string;
+  reportId?: string;
+};
+
+try {
+  data = JSON.parse(responseText);
+} catch {
+  throw new Error(
+    `Server returned invalid JSON. HTTP ${response.status}`
+  );
+}
+
+if (!response.ok || !data.success) {
+  throw new Error(
+    data.error || `Failed to save report. HTTP ${response.status}`
+  );
+}
+    setReportLink(
+  `${window.location.origin}/api/report/${data.reportId}`
+);
+    setSaveMessage(
+      "Your workload report was saved successfully!"
+    );
+
+  } catch (error) {
+    setSaveMessage(
+      error instanceof Error
+        ? error.message
+        : "Unable to save report."
+    );
+  } finally {
+    setSavingReport(false);
+  }
 };
 
 
@@ -1108,6 +1229,100 @@ const data: unknown = await response.json();
   </div>
 )}
 
+
+<div className="mt-10 rounded-2xl border border-blue-500/30 bg-[#111a2e] p-6">
+
+  <h2 className="text-2xl font-bold text-white">
+    Save Your Workload Report
+  </h2>
+
+  <p className="mt-2 text-gray-400">
+    Save your AI workload details for future reference.
+  </p>
+
+  <label
+    htmlFor="report-email"
+    className="mt-5 block text-sm text-gray-300"
+  >
+    Email Address
+  </label>
+
+  <input
+    id="report-email"
+    type="email"
+    required
+    value={email}
+    onChange={(e) => setEmail(e.target.value)}
+    placeholder="Enter your email"
+    className="mt-2 w-full rounded-xl border border-white/10 bg-[#080d1c] p-4 text-white"
+  />
+
+  <label className="mt-4 flex items-start gap-3 text-sm text-gray-300">
+    <input
+      type="checkbox"
+      checked={emailConsent}
+      onChange={(e) => setEmailConsent(e.target.checked)}
+      className="mt-1"
+    />
+
+    <span>
+      I agree to store my email address and workload
+      details for this report.
+    </span>
+  </label>
+
+  <button
+    type="button"
+    onClick={saveReport}
+    disabled={savingReport}
+    className="mt-5 w-full rounded-xl bg-gradient-to-r from-blue-600 to-purple-600 p-4 font-semibold text-white disabled:opacity-50"
+  >
+    {savingReport
+      ? "Saving Report..."
+      : "Save My Report →"}
+  </button>
+
+  {saveMessage && (
+    <p role="status" className="mt-4 text-center text-blue-300">
+      {saveMessage}
+      {reportLink && (
+  <div className="mt-5 space-y-3">
+    <p className="text-green-400">
+      Your report is ready!
+    </p>
+
+    <a
+      href={reportLink}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="block text-blue-400 underline break-all"
+    >
+      View Saved Report
+    </a>
+
+    <button
+      type="button"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(reportLink);
+          setSaveMessage("Report link copied!");
+        } catch {
+          setSaveMessage(
+            "Copy failed. Please copy the link manually."
+          );
+        }
+      }}
+      className="rounded-xl bg-blue-600 px-5 py-3 text-white"
+    >
+      Copy Report Link
+    </button>
+  </div>
+)}
+    </p>
+    
+  )}
+
+</div>
     </section>
   );
 }
